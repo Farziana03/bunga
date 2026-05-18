@@ -1,0 +1,1469 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Palette, 
+  Sparkles, 
+  ChevronRight, 
+  Home, 
+  BookOpen, 
+  Award, 
+  Volume2, 
+  VolumeX, 
+  RotateCcw, 
+  CheckCircle, 
+  ArrowRight,
+  ChevronLeft,
+  PenTool,
+  Download,
+  Trash2,
+  Check,
+  X,
+  Star
+} from 'lucide-react';
+
+// --- SOUND EFFECTS (Web Audio API) ---
+class SoundManager {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+  }
+  init() {
+    if (!this.ctx) {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+  }
+  playTone(freq, type, duration) {
+    if (this.muted) return;
+    this.init();
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.00001, this.ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start();
+      osc.stop(this.ctx.currentTime + duration);
+    } catch (e) {}
+  }
+  playSuccess() {
+    this.playTone(523.25, 'sine', 0.15); // C5
+    setTimeout(() => this.playTone(659.25, 'sine', 0.15), 100); // E5
+    setTimeout(() => this.playTone(783.99, 'sine', 0.3), 200); // G5
+  }
+  playClick() {
+    this.playTone(440, 'triangle', 0.08); // A4
+  }
+  playWrong() {
+    this.playTone(220, 'sawtooth', 0.35); // A3
+  }
+  playLevelUp() {
+    const scale = [261.63, 329.63, 392.00, 523.25, 659.25, 783.99, 1046.50];
+    scale.forEach((freq, index) => {
+      setTimeout(() => this.playTone(freq, 'sine', 0.2), index * 80);
+    });
+  }
+}
+
+const sounds = new SoundManager();
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [selectedUnsur, setSelectedUnsur] = useState(null);
+  const [soundMuted, setSoundMuted] = useState(false);
+  const [playerName, setPlayerName] = useState('');
+  const [quizScore, setQuizScore] = useState(0);
+  const [isNameSubmitted, setIsNameSubmitted] = useState(false);
+  
+  // States for sub-activities
+  const [colorA, setColorA] = useState('');
+  const [colorB, setColorB] = useState('');
+  const [mixedColor, setMixedColor] = useState('');
+  const [mixedColorName, setMixedColorName] = useState('');
+  const [warnaHint, setWarnaHint] = useState('Pilih 2 warna asas di atas untuk dicampur!');
+  const [isMixing, setIsMixing] = useState(false);
+
+  const [ruangScale, setRuangScale] = useState(50); // range 15 - 100
+  const [bentukRot, setBentukRot] = useState(0);
+
+  // Quiz state
+  const [currentQuestion, setCurrentQuestion] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
+  const [selectedAnswer, setSelectedAnswer] = useState(null);
+  const [isAnswerCorrect, setIsAnswerCorrect] = useState(null);
+
+  // Rupa Category State
+  const initialRupaItems = [
+    { id: 1, name: 'Segitiga', type: 'geometri', icon: '▲', color: 'bg-rose-400' },
+    { id: 2, name: 'Daun', type: 'organik', icon: '🍃', color: 'bg-emerald-400' },
+    { id: 3, name: 'Bulatan', type: 'geometri', icon: '●', color: 'bg-amber-400' },
+    { id: 4, name: 'Awan', type: 'organik', icon: '☁️', color: 'bg-sky-400' },
+    { id: 5, name: 'Segi Empat', type: 'geometri', icon: '■', color: 'bg-indigo-400' },
+    { id: 6, name: 'Bunga', type: 'organik', icon: '🌸', color: 'bg-pink-400' },
+  ];
+  const [rupaItems, setRupaItems] = useState(initialRupaItems);
+  const [rupaScore, setRupaScore] = useState(0);
+  const [rupaFeedback, setRupaFeedback] = useState('Klik pada bentuk/rupa dan kelaskan ke dalam kategori yang betul!');
+
+  // Jalinan State
+  const [selectedJalinan, setSelectedJalinan] = useState(null);
+  const jalinanList = [
+    { id: 'kasar', name: 'Kasar', desc: 'Permukaan yang tidak rata apabila disentuh.', ex: 'Kulit Durian / Batang Pokok 🪵', emoji: '🪵', sound: 150 },
+    { id: 'licin', name: 'Licin', desc: 'Permukaan yang rata dan lembut disentuh.', ex: 'Cermin / Belon 🎈', emoji: '🎈', sound: 600 },
+    { id: 'tajam', name: 'Tajam', desc: 'Boleh melukakan atau mencucuk.', ex: 'Duri Kaktus 🌵', emoji: '🌵', sound: 1000 },
+    { id: 'lembut', name: 'Lembut', desc: 'Selesa dan gebu apabila disentuh.', ex: 'Buku Kucing / Kapas 🐱', emoji: '🐱', sound: 400 },
+  ];
+
+  // Two Separate Canvas Refs to avoid conflicts
+  const garisanCanvasRef = useRef(null);
+  const freeCanvasRef = useRef(null);
+
+  const [isDrawingGarisan, setIsDrawingGarisan] = useState(false);
+  const [isDrawingFree, setIsDrawingFree] = useState(false);
+
+  // Brush Controls
+  const [brushColor, setBrushColor] = useState('#ec4899');
+  const [brushSize, setBrushSize] = useState(8);
+
+  const toggleMute = () => {
+    sounds.muted = !sounds.muted;
+    setSoundMuted(sounds.muted);
+  };
+
+  const handleNav = (tab) => {
+    sounds.playClick();
+    setActiveTab(tab);
+    setSelectedUnsur(null);
+  };
+
+  // --- warna MIXING LOGIC ---
+  const handleColorSelect = (color) => {
+    sounds.playClick();
+    if (!colorA) {
+      setColorA(color);
+      setWarnaHint('Sekarang pilih warna asas kedua!');
+    } else if (!colorB && color !== colorA) {
+      setColorB(color);
+      setWarnaHint('Hebat! Klik butang "Campur Warna" untuk lihat hasilnya!');
+    } else {
+      // Reset and choose new
+      setColorA(color);
+      setColorB('');
+      setMixedColor('');
+      setMixedColorName('');
+      setWarnaHint('Sekarang pilih warna asas kedua!');
+    }
+  };
+
+  const mixColors = () => {
+    if (!colorA || !colorB) return;
+    setIsMixing(true);
+    sounds.playTone(330, 'sine', 0.5);
+    
+    setTimeout(() => {
+      sounds.playSuccess();
+      setIsMixing(false);
+      const colors = [colorA, colorB].sort();
+      
+      // Merah + Kuning = Jingga
+      if (colors[0] === 'merah' && colors[1] === 'kuning') {
+        setMixedColor('bg-orange-500');
+        setMixedColorName('Jingga (Sekunder) 🍊');
+      } 
+      // Biru + Kuning = Hijau
+      else if (colors[0] === 'biru' && colors[1] === 'kuning') {
+        setMixedColor('bg-green-500');
+        setMixedColorName('Hijau (Sekunder) 🍃');
+      }
+      // Biru + Merah = Ungu
+      else if (colors[0] === 'biru' && colors[1] === 'merah') {
+        setMixedColor('bg-purple-600');
+        setMixedColorName('Ungu (Sekunder) 🍇');
+      }
+      setWarnaHint('Campuran berjaya! Ini dipanggil Warna Sekunder.');
+    }, 1200);
+  };
+
+  const resetWarna = () => {
+    sounds.playClick();
+    setColorA('');
+    setColorB('');
+    setMixedColor('');
+    setMixedColorName('');
+    setWarnaHint('Pilih 2 warna asas di atas untuk dicampur!');
+  };
+
+  // --- RUPA GAME LOGIC ---
+  const classifyRupa = (item, category) => {
+    if (item.type === category) {
+      sounds.playSuccess();
+      setRupaScore(prev => prev + 1);
+      setRupaFeedback(`Betul! ${item.name} ialah Rupa ${category.toUpperCase()}. 🎉`);
+      setRupaItems(prev => prev.filter(i => i.id !== item.id));
+    } else {
+      sounds.playWrong();
+      setRupaFeedback(`Alamak, salah tu. Cuba lagi! ${item.name} bukan rupa ${category}. 😢`);
+    }
+  };
+
+  // --- QUIZ QUESTIONS ---
+  const questions = [
+    {
+      text: "Manakah antara berikut ialah sejenis Garisan?",
+      options: ["Bulatan", "Garisan Zig-zag", "Warna Merah", "Bentuk Kubus"],
+      correct: 1,
+      hint: "Garisan adalah laluan titik yang bergerak. Contohnya beralun atau bergerigi!"
+    },
+    {
+      text: "Rupa terbahagi kepada dua iaitu rupa geometri dan rupa...",
+      options: ["Unsur", "Sekunder", "Organik", "Kasar"],
+      correct: 2,
+      hint: "Rupa organik ialah rupa bebas seperti daun, awan dan titisan air."
+    },
+    {
+      text: "Apabila warna MERAH dicampur dengan KUNING, apakah warna sekunder yang terhasil?",
+      options: ["Hijau", "Ungu", "Biru", "Jingga"],
+      correct: 3,
+      hint: "Fikirkan tentang warna buah oren atau lobak merah!"
+    },
+    {
+      text: "Kulit durian mempunyai jalinan jenis apa?",
+      options: ["Lembut", "Tajam", "Licin", "Rata"],
+      correct: 1,
+      hint: "Kulit durian mempunyai duri-duri yang tajam dan boleh melukakan jika ditekan kuat."
+    },
+    {
+      text: "Objek yang DEKAT kelihatan besar, manakah objek yang JAUH pula kelihatan...",
+      options: ["Sama sahaja", "Lebih besar", "Kecil", "Terang"],
+      correct: 2,
+      hint: "Ini dinamakan konsep Ruang. Jarak jauh menjadikan saiz kelihatan mengecil."
+    }
+  ];
+
+  const handleAnswerSelect = (index) => {
+    if (selectedAnswer !== null) return;
+    setSelectedAnswer(index);
+    if (index === questions[currentQuestion].correct) {
+      sounds.playSuccess();
+      setIsAnswerCorrect(true);
+      setQuizScore(prev => prev + 1);
+    } else {
+      sounds.playWrong();
+      setIsAnswerCorrect(false);
+    }
+  };
+
+  const nextQuestion = () => {
+    setSelectedAnswer(null);
+    setIsAnswerCorrect(null);
+    if (currentQuestion < questions.length - 1) {
+      setCurrentQuestion(prev => prev + 1);
+    } else {
+      setQuizFinished(true);
+      sounds.playLevelUp();
+    }
+  };
+
+  const restartQuiz = () => {
+    sounds.playClick();
+    setCurrentQuestion(0);
+    setQuizScore(0);
+    setSelectedAnswer(null);
+    setIsAnswerCorrect(null);
+    setQuizFinished(false);
+  };
+
+  // --- IN-MODULE DRAWING (GARISAN) ---
+  useEffect(() => {
+    if (selectedUnsur === 'garisan' && garisanCanvasRef.current) {
+      const canvas = garisanCanvasRef.current;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [selectedUnsur]);
+
+  const startDrawingGarisan = (e) => {
+    if (!garisanCanvasRef.current) return;
+    const canvas = garisanCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    
+    let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.strokeStyle = '#f43f5e'; // default rose color for active trial
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    setIsDrawingGarisan(true);
+  };
+
+  const drawGarisan = (e) => {
+    if (!isDrawingGarisan || !garisanCanvasRef.current) return;
+    if (e.touches) e.preventDefault(); // prevent touch scrolls
+    const canvas = garisanCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    
+    let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const stopDrawingGarisan = () => {
+    setIsDrawingGarisan(false);
+  };
+
+  const clearGarisanCanvas = () => {
+    sounds.playClick();
+    if (!garisanCanvasRef.current) return;
+    const canvas = garisanCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  };
+
+
+  // --- BILIK MELUKIS (FREE DRAWING) ---
+  useEffect(() => {
+    if (activeTab === 'drawing' && freeCanvasRef.current) {
+      const canvas = freeCanvasRef.current;
+      const ctx = canvas.getContext('2d');
+      // Set initial state
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [activeTab]);
+
+  const startDrawingFree = (e) => {
+    if (!freeCanvasRef.current) return;
+    const canvas = freeCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    
+    let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.strokeStyle = brushColor;
+    ctx.lineWidth = brushSize;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    setIsDrawingFree(true);
+  };
+
+  const drawFree = (e) => {
+    if (!isDrawingFree || !freeCanvasRef.current) return;
+    if (e.touches) e.preventDefault();
+    const canvas = freeCanvasRef.current;
+    const rect = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    
+    let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+    const x = ((clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((clientY - rect.top) / rect.height) * canvas.height;
+
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const stopDrawingFree = () => {
+    setIsDrawingFree(false);
+  };
+
+  const clearFreeCanvas = () => {
+    sounds.playClick();
+    if (!freeCanvasRef.current) return;
+    const canvas = freeCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  };
+
+  const downloadFreeCanvas = () => {
+    sounds.playSuccess();
+    if (!freeCanvasRef.current) return;
+    const imageURI = freeCanvasRef.current.toDataURL("image/png");
+    const link = document.createElement('a');
+    link.download = `karya_seni_saya.png`;
+    link.href = imageURI;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Rotate shapes helper for Bentuk Module
+  useEffect(() => {
+    let interval;
+    if (selectedUnsur === 'bentuk') {
+      interval = setInterval(() => {
+        setBentukRot(prev => (prev + 1) % 360);
+      }, 30);
+    }
+    return () => clearInterval(interval);
+  }, [selectedUnsur]);
+
+  // List of Unsur Seni Data
+  const unsurSeniData = [
+    {
+      id: 'garisan',
+      title: 'Garisan',
+      subtitle: 'Laluan titik yang bergerak',
+      icon: '〰️',
+      color: 'from-pink-400 to-rose-500',
+      description: 'Garisan adalah unsur seni yang paling asas. Ia dihasilkan dengan menyambung titik-titik beralun, lurus, zig-zag atau putus-putus menggunakan pensel atau berus.',
+    },
+    {
+      id: 'rupa',
+      title: 'Rupa',
+      subtitle: 'Pertemuan hujung garisan',
+      icon: '🎨',
+      color: 'from-amber-400 to-orange-500',
+      description: 'Rupa bersifat 2 Dimensi (rata/leper) dan tiada ketebalan. Ia terdiri daripada rupa Geometri (bulatan, segitiga) dan rupa Organik (bentuk semulajadi seperti daun, awan).'
+    },
+    {
+      id: 'bentuk',
+      title: 'Bentuk',
+      subtitle: 'Mempunyai isi padu & 3D',
+      icon: '📦',
+      color: 'from-emerald-400 to-teal-500',
+      description: 'Bentuk bersifat 3 Dimensi, mempunyai tinggi, lebar, dan kedalaman (isipadu). Kita boleh menyentuh dan melihatnya dari pelbagai sudut!'
+    },
+    {
+      id: 'jalinan',
+      title: 'Jalinan',
+      subtitle: 'Kesan pada permukaan',
+      icon: '🌵',
+      color: 'from-sky-400 to-blue-500',
+      description: 'Jalinan ialah sifat permukaan sesuatu objek seperti kasar, licin, tajam atau lembut. Jalinan sentuh boleh dirasai dengan kulit kita!'
+    },
+    {
+      id: 'warna',
+      title: 'Warna',
+      subtitle: 'Tindak balas cahaya',
+      icon: '🌈',
+      color: 'from-purple-400 to-indigo-500',
+      description: 'Warna menceriakan dunia kita! Ada Warna Asas (Merah, Biru, Kuning) dan ada Warna Sekunder hasil gabungan dua warna asas.'
+    },
+    {
+      id: 'ruang',
+      title: 'Ruang',
+      subtitle: 'Kawasan sekeliling objek',
+      icon: '🌌',
+      color: 'from-violet-400 to-fuchsia-500',
+      description: 'Ruang ialah jarak di antara objek. Objek dekat kelihatan sangat besar dan jelas, manakala objek jauh kelihatan lebih kecil.'
+    }
+  ];
+
+  return (
+    <div className="min-h-screen bg-amber-50 text-slate-800 font-sans flex flex-col selection:bg-pink-200">
+      {/* --- HEADER NAVBAR --- */}
+      <header className="sticky top-0 z-50 bg-white border-b-4 border-pink-200 shadow-md px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center space-x-3 cursor-pointer" onClick={() => handleNav('home')}>
+          <div className="bg-pink-500 text-white p-2 rounded-2xl shadow-md">
+            <Palette className="w-8 h-8" />
+          </div>
+          <div>
+            <h1 className="text-xl md:text-2xl font-black text-pink-600 tracking-tight flex items-center gap-1">
+              KEMBARA UNSUR SENI <span className="text-xs bg-yellow-400 text-slate-900 font-bold px-2 py-0.5 rounded-full">TAHUN 1</span>
+            </h1>
+            <p className="text-xs text-slate-500 font-medium hidden sm:block">Pendidikan Seni Visual Sekolah Rendah</p>
+          </div>
+        </div>
+
+        {/* Audio and Navigation controls */}
+        <div className="flex items-center space-x-2">
+          <button 
+            onClick={toggleMute}
+            className={`p-2 rounded-xl border-2 transition-transform duration-200 hover:scale-105 ${soundMuted ? 'bg-red-100 border-red-300 text-red-500' : 'bg-green-100 border-green-300 text-green-600'}`}
+            title={soundMuted ? "Pasang Bunyi" : "Senyap"}
+          >
+            {soundMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+          </button>
+          
+          <button 
+            onClick={() => handleNav('drawing')}
+            className={`px-3 py-2 rounded-xl font-bold text-sm flex items-center gap-1 border-2 transition-all ${activeTab === 'drawing' ? 'bg-pink-500 text-white border-pink-600 shadow' : 'bg-white border-slate-200 hover:bg-slate-50'}`}
+          >
+            <PenTool className="w-4 h-4" /> <span className="hidden sm:inline">Bilik Melukis</span>
+          </button>
+        </div>
+      </header>
+
+      {/* --- MAIN CONTENT CONTAINER --- */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 md:py-8 flex flex-col justify-start">
+        
+        {/* TOP LEVEL NAVIGATION TABS */}
+        <div className="flex justify-center space-x-1 sm:space-x-3 mb-6 bg-pink-100/60 p-1.5 rounded-2xl border border-pink-200">
+          <button
+            onClick={() => handleNav('home')}
+            className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl font-extrabold text-sm md:text-base flex items-center justify-center gap-2 transition-all ${activeTab === 'home' ? 'bg-pink-500 text-white shadow-md' : 'hover:bg-pink-200/50 text-pink-700'}`}
+          >
+            <Home className="w-5 h-5" /> Utama
+          </button>
+          <button
+            onClick={() => handleNav('learn')}
+            className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl font-extrabold text-sm md:text-base flex items-center justify-center gap-2 transition-all ${activeTab === 'learn' ? 'bg-amber-500 text-white shadow-md' : 'hover:bg-amber-200/50 text-amber-700'}`}
+          >
+            <BookOpen className="w-5 h-5" /> Belajar Unsur
+          </button>
+          <button
+            onClick={() => handleNav('quiz')}
+            className={`flex-1 sm:flex-initial px-4 py-2.5 rounded-xl font-extrabold text-sm md:text-base flex items-center justify-center gap-2 transition-all ${activeTab === 'quiz' ? 'bg-emerald-500 text-white shadow-md' : 'hover:bg-emerald-200/50 text-emerald-700'}`}
+          >
+            <Award className="w-5 h-5" /> Cabaran Kuiz
+          </button>
+        </div>
+
+        {/* ======================================= */}
+        {/* --- SCREEN 1: HOME (LANDING & INTRO) --- */}
+        {/* ======================================= */}
+        {activeTab === 'home' && (
+          <div className="flex flex-col gap-6 animate-fadeIn">
+            {/* Mascot Welcome Card */}
+            <div className="bg-gradient-to-r from-pink-400 via-rose-400 to-amber-400 text-white rounded-3xl p-6 shadow-xl flex flex-col md:flex-row items-center gap-6 relative overflow-hidden">
+              <div className="absolute right-0 top-0 opacity-10 pointer-events-none translate-x-1/4 -translate-y-1/4">
+                <Palette className="w-96 h-96" />
+              </div>
+              
+              {/* Mascot Drawing (SVG) */}
+              <div className="w-36 h-36 flex-shrink-0 relative">
+                <svg viewBox="0 0 120 120" className="w-full h-full drop-shadow-lg animate-bounce">
+                  {/* Brush handle */}
+                  <path d="M40,90 L80,50 L95,65 L55,105 Z" fill="#D1A377" />
+                  <path d="M30,100 L40,90 L55,105 L45,115 Z" fill="#9C6644" />
+                  {/* Tip of brush */}
+                  <path d="M20,110 C20,110 25,115 35,115 C40,110 30,100 30,100 Z" fill="#FF477E" />
+                  {/* Body/Face */}
+                  <circle cx="70" cy="50" r="30" fill="#FFE3E0" stroke="#FF477E" strokeWidth="4" />
+                  <ellipse cx="68" cy="45" rx="3" ry="5" fill="#2D3748" />
+                  <ellipse cx="82" cy="45" rx="3" ry="5" fill="#2D3748" />
+                  {/* Blush */}
+                  <circle cx="63" cy="52" r="4" fill="#FFA5AB" opacity="0.8" />
+                  <circle cx="87" cy="52" r="4" fill="#FFA5AB" opacity="0.8" />
+                  {/* Smile */}
+                  <path d="M71,55 Q75,60 79,55" fill="none" stroke="#2D3748" strokeWidth="3" strokeLinecap="round" />
+                  {/* Cute Hat */}
+                  <path d="M50,30 C50,15 90,15 90,30 Z" fill="#FFC300" />
+                  <circle cx="70" cy="15" r="5" fill="#FF5733" />
+                </svg>
+              </div>
+
+              <div className="flex-1 text-center md:text-left z-10">
+                <h2 className="text-3xl md:text-4xl font-extrabold mb-2 tracking-wide drop-shadow-sm">Hai, Saya Cikgu Berus! 👋</h2>
+                <p className="text-lg md:text-xl font-medium text-pink-50 leading-relaxed mb-4">
+                  Mari kita mengembara menerokai <span className="font-extrabold underline decoration-yellow-300">Bahasa Seni Visual</span> iaitu **Unsur Seni**. Terdapat 6 perkara ajaib yang membentuk semua karya lukisan yang cantik di dunia ini!
+                </p>
+                <div className="flex flex-wrap gap-2 justify-center md:justify-start">
+                  <button 
+                    onClick={() => handleNav('learn')} 
+                    className="bg-white text-pink-600 px-5 py-3 rounded-2xl font-black text-base shadow-md hover:bg-pink-50 transition-transform hover:scale-105 flex items-center gap-2"
+                  >
+                    Mari Mula Belajar <ChevronRight className="w-5 h-5" />
+                  </button>
+                  <button 
+                    onClick={() => handleNav('quiz')} 
+                    className="bg-pink-600 text-white px-5 py-3 rounded-2xl font-black text-base shadow-md border-2 border-pink-400 hover:bg-pink-700 transition-all hover:scale-105"
+                  >
+                    Uji Bijak Seni 🎯
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Grid of the 6 Elements in Brief */}
+            <div className="mt-4">
+              <h3 className="text-2xl font-black text-slate-700 mb-6 text-center flex items-center justify-center gap-2">
+                <Sparkles className="text-amber-500 w-7 h-7 animate-pulse" /> Kenali 6 Unsur Seni Kita
+              </h3>
+              
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+                {unsurSeniData.map((unsur, index) => (
+                  <div 
+                    key={unsur.id}
+                    onClick={() => {
+                      sounds.playClick();
+                      setActiveTab('learn');
+                      setSelectedUnsur(unsur.id);
+                    }}
+                    className="group cursor-pointer bg-white rounded-3xl p-5 border-4 border-slate-100 hover:border-pink-300 shadow-sm hover:shadow-lg transition-all transform hover:-translate-y-1 flex flex-col items-center text-center relative overflow-hidden"
+                  >
+                    {/* Corner badge index */}
+                    <div className="absolute top-2 right-2 bg-slate-100 text-slate-500 text-xs font-black px-2 py-0.5 rounded-full">
+                      #{index + 1}
+                    </div>
+
+                    <div className="text-5xl my-2 transition-transform group-hover:scale-125 duration-300">
+                      {unsur.icon}
+                    </div>
+
+                    <h4 className="text-xl font-extrabold text-slate-800 mb-1">{unsur.title}</h4>
+                    <p className="text-sm text-slate-500 font-medium">{unsur.subtitle}</p>
+                    
+                    <span className="mt-4 text-xs font-bold text-pink-500 group-hover:translate-x-1 transition-transform flex items-center gap-0.5">
+                      Lihat Eksperimen <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Info Section for Parents/Teachers */}
+            <div className="bg-amber-100/60 border-2 border-dashed border-amber-300 rounded-3xl p-5 mt-4 text-sm text-amber-900 leading-relaxed flex items-start gap-3">
+              <div className="text-2xl mt-0.5">💡</div>
+              <div>
+                <strong className="block text-amber-950 font-bold mb-1">Nota Keibubapaan & Guru:</strong>
+                Aplikasi ini dibina mengikut kurikulum rasmi Pendidikan Seni Visual (PSV) KPM untuk Tahun 1. Ia membimbing murid memahami komponen bahasa seni (unsur seni) secara visual, interaktif, dan praktikal demi merangsang minda kreatif anak anda.
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================= */}
+        {/* --- SCREEN 2: LEARN MODULES (DETAILED) --- */}
+        {/* ========================================= */}
+        {activeTab === 'learn' && (
+          <div className="animate-fadeIn flex flex-col gap-6">
+            
+            {/* If no specific element selected, show elements chooser */}
+            {!selectedUnsur ? (
+              <div>
+                <div className="text-center mb-6">
+                  <h2 className="text-3xl font-black text-amber-600 mb-2">Makmal Pembelajaran Unsur Seni</h2>
+                  <p className="text-slate-600 max-w-lg mx-auto font-medium">Klik pada mana-mana makmal unsur seni di bawah untuk mula meneroka, mencuba, dan bermain dengan seni secara interaktif!</p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {unsurSeniData.map((unsur) => (
+                    <div 
+                      key={unsur.id}
+                      onClick={() => {
+                        sounds.playClick();
+                        setSelectedUnsur(unsur.id);
+                      }}
+                      className="cursor-pointer bg-white rounded-3xl border-4 border-slate-100 hover:border-amber-400 p-6 flex flex-col justify-between shadow-sm hover:shadow-xl transition-all transform hover:-translate-y-1"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-4">
+                          <span className="text-4xl bg-amber-50 p-2 rounded-2xl">{unsur.icon}</span>
+                          <span className="text-xs font-bold uppercase tracking-wider bg-slate-100 text-slate-600 px-3 py-1 rounded-full">Kembara</span>
+                        </div>
+                        <h3 className="text-2xl font-black text-slate-800 mb-2">{unsur.title}</h3>
+                        <p className="text-sm text-slate-500 mb-4">{unsur.description}</p>
+                      </div>
+                      
+                      <div className="flex items-center justify-between text-amber-600 font-extrabold text-sm border-t border-slate-50 pt-4 mt-2">
+                        <span>Mulakan Aktiviti</span>
+                        <ArrowRight className="w-5 h-5 animate-pulse" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              // Specific Element Detail View & Interactive Toy Box
+              <div className="bg-white rounded-3xl border-4 border-slate-100 shadow-md p-6">
+                {/* Back button */}
+                <button 
+                  onClick={() => {
+                    sounds.playClick();
+                    setSelectedUnsur(null);
+                  }}
+                  className="mb-4 inline-flex items-center gap-1.5 text-slate-500 hover:text-slate-800 font-extrabold text-sm py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" /> Kembali ke Senarai Unsur
+                </button>
+
+                {/* header of Unsur */}
+                {(() => {
+                  const data = unsurSeniData.find(u => u.id === selectedUnsur);
+                  return (
+                    <div className="mb-6">
+                      <div className="flex items-center gap-4 mb-3">
+                        <span className="text-5xl p-2 bg-yellow-100 rounded-3xl">{data.icon}</span>
+                        <div>
+                          <h2 className="text-3xl font-black text-slate-800">{data.title}</h2>
+                          <p className="text-sm font-semibold text-pink-500 uppercase tracking-wide">{data.subtitle}</p>
+                        </div>
+                      </div>
+                      <p className="text-slate-600 text-base leading-relaxed bg-pink-50/50 p-4 rounded-2xl border border-pink-100">
+                        {data.description}
+                      </p>
+                    </div>
+                  );
+                })()}
+
+                {/* --------------------------- */}
+                {/* TOY BOX 1: GARISAN ACTIVITY */}
+                {/* --------------------------- */}
+                {selectedUnsur === 'garisan' && (
+                  <div className="border-4 border-dashed border-pink-200 rounded-2xl p-4 bg-pink-50/20">
+                    <h3 className="text-xl font-black text-pink-600 mb-3 flex items-center gap-1.5">
+                      🎮 Aktiviti: Alur Pad Melukis Garisan
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Gunakan jari atau tetikus anda untuk mencuba melukis jenis-jenis garisan berbeza di bawah ini. Sambil lukis, sebut nama garisan tersebut ya!
+                    </p>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                      <div className="bg-white p-3 rounded-xl border-2 border-pink-100 shadow-sm flex flex-col items-center">
+                        <span className="text-xs font-bold text-slate-500 mb-2">Garisan Lurus</span>
+                        <div className="w-full h-1 bg-rose-500 rounded my-3"></div>
+                      </div>
+                      <div className="bg-white p-3 rounded-xl border-2 border-pink-100 shadow-sm flex flex-col items-center">
+                        <span className="text-xs font-bold text-slate-500 mb-2">Garisan Melingkar</span>
+                        <span className="text-2xl my-1 text-pink-500 font-extrabold">🌀</span>
+                      </div>
+                      <div className="bg-white p-3 rounded-xl border-2 border-pink-100 shadow-sm flex flex-col items-center">
+                        <span className="text-xs font-bold text-slate-500 mb-2">Garisan Zig-zag</span>
+                        <span className="text-2xl my-1 text-pink-500 font-extrabold">⚡</span>
+                      </div>
+                      <div className="bg-white p-3 rounded-xl border-2 border-pink-100 shadow-sm flex flex-col items-center">
+                        <span className="text-xs font-bold text-slate-500 mb-2">Garisan Beralun</span>
+                        <span className="text-2xl my-1 text-pink-500 font-extrabold">〰️</span>
+                      </div>
+                    </div>
+
+                    <div className="relative bg-white rounded-2xl border-4 border-pink-200 p-2 overflow-hidden shadow-inner">
+                      <div className="absolute top-2 right-2 flex gap-2 z-10">
+                        <button 
+                          onClick={clearGarisanCanvas}
+                          className="bg-red-500 text-white p-2 rounded-xl text-xs font-bold hover:bg-red-600 flex items-center gap-1"
+                        >
+                          <Trash2 className="w-4 h-4" /> Padam Kanvas
+                        </button>
+                      </div>
+                      
+                      <canvas 
+                        ref={garisanCanvasRef}
+                        width={600}
+                        height={250}
+                        onMouseDown={startDrawingGarisan}
+                        onMouseMove={drawGarisan}
+                        onMouseUp={stopDrawingGarisan}
+                        onMouseLeave={stopDrawingGarisan}
+                        onTouchStart={startDrawingGarisan}
+                        onTouchMove={drawGarisan}
+                        onTouchEnd={stopDrawingGarisan}
+                        className="w-full bg-slate-50 rounded-xl cursor-crosshair border border-slate-200 h-64 touch-none"
+                      />
+                    </div>
+                    <div className="text-center mt-2 text-xs text-slate-400 font-bold">
+                      *Klik & seret untuk melukis. Tekan "Padam" untuk mula lukis garisan baru!
+                    </div>
+                  </div>
+                )}
+
+                {/* ------------------------- */}
+                {/* TOY BOX 2: RUPA ACTIVITY */}
+                {/* ------------------------- */}
+                {selectedUnsur === 'rupa' && (
+                  <div className="border-4 border-dashed border-amber-200 rounded-2xl p-4 bg-amber-50/20">
+                    <h3 className="text-xl font-black text-amber-600 mb-2 flex items-center gap-1.5">
+                      🎮 Permainan: Isih Rupa Geometri & Organik
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Kelaskan bentuk-bentuk di bawah mengikut jenis rupa mereka yang betul!
+                    </p>
+
+                    <div className="bg-amber-100/60 p-3 rounded-xl text-center font-bold text-amber-950 mb-4 border border-amber-200">
+                      {rupaFeedback}
+                    </div>
+
+                    {/* Score display */}
+                    <div className="flex justify-between items-center mb-4">
+                      <span className="text-sm font-extrabold text-slate-600">Markah Mengasing:</span>
+                      <span className="bg-amber-500 text-white text-xs font-black px-3 py-1 rounded-full">{rupaScore} Mata</span>
+                    </div>
+
+                    {/* Shape Box / Pool */}
+                    <div className="min-h-32 bg-slate-50 rounded-2xl p-4 border-2 border-slate-200 flex flex-wrap justify-center gap-4 items-center mb-6">
+                      {rupaItems.length === 0 ? (
+                        <div className="text-center py-4">
+                          <p className="text-emerald-600 font-black text-lg">🎉 Syabas! Semua rupa telah dikelaskan dengan cemerlang!</p>
+                          <button 
+                            onClick={() => {
+                              sounds.playClick();
+                              setRupaItems(initialRupaItems);
+                              setRupaScore(0);
+                              setRupaFeedback('Klik pada bentuk/rupa dan kelaskan ke dalam kategori yang betul!');
+                            }}
+                            className="mt-3 bg-amber-500 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-md hover:bg-amber-600 transition-transform active:scale-95"
+                          >
+                            Main Semula
+                          </button>
+                        </div>
+                      ) : (
+                        rupaItems.map((item) => (
+                          <div 
+                            key={item.id} 
+                            className={`${item.color} text-white p-3 rounded-2xl flex flex-col items-center justify-between cursor-pointer transform hover:scale-105 active:scale-95 transition-all shadow-md w-28 h-28`}
+                          >
+                            <span className="text-3xl">{item.icon}</span>
+                            <span className="text-xs font-black">{item.name}</span>
+                            
+                            {/* Classification Quick Buttons */}
+                            <div className="flex gap-1 w-full mt-1">
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  classifyRupa(item, 'geometri');
+                                }}
+                                className="bg-white/30 hover:bg-white/50 text-white text-xxs font-black flex-1 py-1 rounded transition-colors"
+                              >
+                                Geometri
+                              </button>
+                              <button 
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  classifyRupa(item, 'organik');
+                                }}
+                                className="bg-white/30 hover:bg-white/50 text-white text-xxs font-black flex-1 py-1 rounded transition-colors"
+                              >
+                                Organik
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Two buckets targets visualization */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="bg-rose-50 border-4 border-rose-300 rounded-2xl p-4 flex flex-col items-center text-center">
+                        <span className="text-3xl">📐</span>
+                        <h4 className="font-black text-rose-800 text-lg mt-1">Rupa Geometri</h4>
+                        <p className="text-xs text-rose-600 mt-1">Rupa bersudut tepat, lurus atau bulat sempurna (Contoh: Bulatan, Segitiga, Kotak)</p>
+                      </div>
+                      <div className="bg-emerald-50 border-4 border-emerald-300 rounded-2xl p-4 flex flex-col items-center text-center">
+                        <span className="text-3xl">🌿</span>
+                        <h4 className="font-black text-emerald-800 text-lg mt-1">Rupa Organik</h4>
+                        <p className="text-xs text-emerald-600 mt-1">Rupa tidak sekata, bebas, diambil dari alam semulajadi (Contoh: Daun, Awan, Bunga)</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* --------------------------- */}
+                {/* TOY BOX 3: BENTUK ACTIVITY */}
+                {/* --------------------------- */}
+                {selectedUnsur === 'bentuk' && (
+                  <div className="border-4 border-dashed border-teal-200 rounded-2xl p-4 bg-teal-50/20">
+                    <h3 className="text-xl font-black text-teal-600 mb-2 flex items-center gap-1.5">
+                      🎮 Penerokaan: Rupa 2D ke Bentuk 3D!
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Saksikan bagaimana Rupa (2D) rata berubah menjadi Bentuk (3D) yang mempunyai kedalaman dan bayang-bayang.
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                      {/* Box 1 */}
+                      <div className="bg-white p-5 rounded-2xl border-2 border-slate-100 shadow flex flex-col items-center text-center">
+                        <h4 className="font-black text-slate-700 mb-4 text-sm">Segiempat (Rupa) vs Kubus (Bentuk)</h4>
+                        
+                        {/* Interactive SVG Box */}
+                        <div className="w-40 h-40 flex items-center justify-center bg-slate-50 rounded-xl mb-4">
+                          <svg viewBox="0 0 100 100" className="w-32 h-32" style={{ transform: `rotate(${bentukRot * 0.2}deg)` }}>
+                            {/* Rupa (2D) back face projection */}
+                            <rect x="20" y="30" width="50" height="50" fill="#14b8a6" stroke="#0f766e" strokeWidth="2.5" opacity="0.9" />
+                            {/* 3D Connectors & perspective shading */}
+                            <path d="M 20 30 L 40 10 L 90 10 L 70 30 Z" fill="#2dd4bf" stroke="#0f766e" strokeWidth="2" />
+                            <path d="M 70 30 L 90 10 L 90 60 L 70 80 Z" fill="#0d9488" stroke="#0f766e" strokeWidth="2" />
+                            {/* Front face */}
+                            <rect x="20" y="30" width="50" height="50" fill="none" stroke="#0f766e" strokeWidth="2.5" />
+                          </svg>
+                        </div>
+                        <p className="text-xs text-slate-500 font-bold mb-2">Kubus mempunyai kedalaman, isipadu dan 6 permukaan rata!</p>
+                      </div>
+
+                      {/* Box 2 */}
+                      <div className="bg-white p-5 rounded-2xl border-2 border-slate-100 shadow flex flex-col items-center text-center">
+                        <h4 className="font-black text-slate-700 mb-4 text-sm">Segitiga (Rupa) vs Kon (Bentuk)</h4>
+                        
+                        <div className="w-40 h-40 flex items-center justify-center bg-slate-50 rounded-xl mb-4">
+                          <svg viewBox="0 0 100 100" className="w-32 h-32">
+                            {/* Cone body with light gradient */}
+                            <defs>
+                              <linearGradient id="coneGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stopColor="#fda4af" />
+                                <stop offset="50%" stopColor="#f43f5e" />
+                                <stop offset="100%" stopColor="#be123c" />
+                              </linearGradient>
+                            </defs>
+                            <path d="M 50 10 L 15 80 A 35 12 0 0 0 85 80 Z" fill="url(#coneGrad)" stroke="#9f1239" strokeWidth="2.5" />
+                            <ellipse cx="50" cy="80" rx="35" ry="12" fill="#fda4af" stroke="#9f1239" strokeWidth="2" opacity="0.6" />
+                          </svg>
+                        </div>
+                        <p className="text-xs text-slate-500 font-bold mb-2">Kon menyerupai bentuk kon aiskrim, topi hari jadi atau kon jalan raya.</p>
+                      </div>
+
+                      {/* Box 3 */}
+                      <div className="bg-white p-5 rounded-2xl border-2 border-slate-100 shadow flex flex-col items-center text-center">
+                        <h4 className="font-black text-slate-700 mb-4 text-sm">Bulatan (Rupa) vs Sfera (Bentuk)</h4>
+                        
+                        <div className="w-40 h-40 flex items-center justify-center bg-slate-50 rounded-xl mb-4">
+                          <svg viewBox="0 0 100 100" className="w-32 h-32">
+                            {/* Sphere with shadow gradients */}
+                            <defs>
+                              <radialGradient id="sphereGrad" cx="35%" cy="35%" r="65%">
+                                <stop offset="0%" stopColor="#fde047" />
+                                <stop offset="60%" stopColor="#ca8a04" />
+                                <stop offset="100%" stopColor="#854d0e" />
+                              </radialGradient>
+                            </defs>
+                            <circle cx="50" cy="50" r="40" fill="url(#sphereGrad)" stroke="#78350f" strokeWidth="2.5" />
+                          </svg>
+                        </div>
+                        <p className="text-xs text-slate-500 font-bold mb-2">Sfera adalah bentuk bulat 3D yang sempurna sekelilingnya seperti guli atau bola.</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ---------------------------- */}
+                {/* TOY BOX 4: JALINAN ACTIVITY */}
+                {/* ---------------------------- */}
+                {selectedUnsur === 'jalinan' && (
+                  <div className="border-4 border-dashed border-sky-200 rounded-2xl p-4 bg-sky-50/20">
+                    <h3 className="text-xl font-black text-sky-600 mb-2 flex items-center gap-1.5">
+                      🎮 Penerokaan: Sentuhan & Rasa Permukaan Jalinan
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Klik butang jalinan di bawah untuk mendengar bunyi teksturnya dan ketahui kesan permukaannya!
+                    </p>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                      {jalinanList.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => {
+                            sounds.playTone(item.sound, 'sine', 0.25);
+                            setSelectedJalinan(item);
+                          }}
+                          className={`p-4 rounded-3xl border-4 text-center transition-all transform hover:scale-105 active:scale-95 ${selectedJalinan?.id === item.id ? 'bg-sky-500 text-white border-sky-600 shadow-md' : 'bg-white border-slate-100 text-slate-700 hover:border-sky-300'}`}
+                        >
+                          <span className="text-4xl block mb-2">{item.emoji}</span>
+                          <span className="font-black text-lg">{item.name}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedJalinan ? (
+                      <div className="bg-white rounded-2xl p-5 border-2 border-sky-200 shadow-md animate-fadeIn flex items-center gap-4">
+                        <span className="text-6xl animate-bounce">{selectedJalinan.emoji}</span>
+                        <div>
+                          <h4 className="text-2xl font-black text-sky-700">Jalinan {selectedJalinan.name}</h4>
+                          <p className="text-sm font-medium text-slate-600 mt-1">{selectedJalinan.desc}</p>
+                          <p className="text-sm font-black text-slate-800 mt-2 bg-sky-50 p-2 rounded-lg inline-block">
+                            Contoh di sekeliling kita: {selectedJalinan.ex}
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-center p-4 bg-white/60 rounded-xl border-2 border-dashed border-sky-200 text-slate-400 font-bold">
+                        Pilih satu jalinan di atas untuk melihat maklumat terperinci!
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* -------------------------- */}
+                {/* TOY BOX 5: warna ACTIVITY */}
+                {/* -------------------------- */}
+                {selectedUnsur === 'warna' && (
+                  <div className="border-4 border-dashed border-indigo-200 rounded-2xl p-4 bg-indigo-50/20">
+                    <h3 className="text-xl font-black text-indigo-600 mb-2 flex items-center gap-1.5">
+                      🧪 Aktiviti: Makmal Kimia Pencampuran Warna Asas
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Eksperimen mencampur dua warna asas (Merah, Biru, Kuning) untuk menghasilkan warna sekunder yang cantik!
+                    </p>
+
+                    <div className="bg-indigo-100 text-indigo-900 font-extrabold p-3 rounded-xl mb-6 text-center text-sm border border-indigo-200">
+                      {warnaHint}
+                    </div>
+
+                    {/* Step 1: Selection */}
+                    <div className="flex flex-col md:flex-row justify-center items-center gap-6 mb-8">
+                      {/* Beaker A Selection */}
+                      <div className="flex flex-col items-center">
+                        <span className="text-xs font-black text-slate-500 mb-2">Bahan Asas A (Pilihan)</span>
+                        <div className="flex gap-3">
+                          <button 
+                            onClick={() => handleColorSelect('merah')}
+                            className={`w-12 h-12 rounded-full bg-red-500 border-4 transition-transform hover:scale-110 active:scale-95 ${colorA === 'merah' || colorB === 'merah' ? 'border-indigo-600' : 'border-white shadow'}`}
+                            title="Merah"
+                          />
+                          <button 
+                            onClick={() => handleColorSelect('biru')}
+                            className={`w-12 h-12 rounded-full bg-blue-500 border-4 transition-transform hover:scale-110 active:scale-95 ${colorA === 'biru' || colorB === 'biru' ? 'border-indigo-600' : 'border-white shadow'}`}
+                            title="Biru"
+                          />
+                          <button 
+                            onClick={() => handleColorSelect('kuning')}
+                            className={`w-12 h-12 rounded-full bg-yellow-400 border-4 transition-transform hover:scale-110 active:scale-95 ${colorA === 'kuning' || colorB === 'kuning' ? 'border-indigo-600' : 'border-white shadow'}`}
+                            title="Kuning"
+                          />
+                        </div>
+                      </div>
+
+                      <span className="text-4xl font-black text-indigo-400">+</span>
+
+                      {/* Display current Selection Beaker */}
+                      <div className="flex items-center gap-4 bg-white p-4 rounded-3xl border-2 border-slate-100 shadow-md">
+                        {/* Flask A */}
+                        <div className="text-center">
+                          <div className={`w-16 h-20 rounded-b-3xl border-2 border-slate-300 relative overflow-hidden flex items-end justify-center bg-slate-100`}>
+                            {colorA === 'merah' && <div className="bg-red-500 w-full h-12 transition-all duration-500"></div>}
+                            {colorA === 'biru' && <div className="bg-blue-500 w-full h-12 transition-all duration-500"></div>}
+                            {colorA === 'kuning' && <div className="bg-yellow-400 w-full h-12 transition-all duration-500"></div>}
+                            <span className="absolute inset-x-0 bottom-2 text-center font-black text-xs text-slate-700 bg-white/50 py-0.5">
+                              {colorA ? colorA.toUpperCase() : 'Warna A'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <span className="text-xl font-bold text-slate-400">dan</span>
+
+                        {/* Flask B */}
+                        <div className="text-center">
+                          <div className={`w-16 h-20 rounded-b-3xl border-2 border-slate-300 relative overflow-hidden flex items-end justify-center bg-slate-100`}>
+                            {colorB === 'merah' && <div className="bg-red-500 w-full h-12 transition-all duration-500"></div>}
+                            {colorB === 'biru' && <div className="bg-blue-500 w-full h-12 transition-all duration-500"></div>}
+                            {colorB === 'kuning' && <div className="bg-yellow-400 w-full h-12 transition-all duration-500"></div>}
+                            <span className="absolute inset-x-0 bottom-2 text-center font-black text-xs text-slate-700 bg-white/50 py-0.5">
+                              {colorB ? colorB.toUpperCase() : 'Warna B'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action buttons */}
+                    <div className="flex gap-2 justify-center mb-6">
+                      <button 
+                        onClick={mixColors}
+                        disabled={!colorA || !colorB || isMixing}
+                        className={`px-6 py-3 rounded-2xl font-black text-white text-base shadow ${!colorA || !colorB || isMixing ? 'bg-slate-300 cursor-not-allowed' : 'bg-gradient-to-r from-pink-500 to-indigo-500 hover:scale-105 transform transition-transform active:scale-95'}`}
+                      >
+                        {isMixing ? '🧪 Sedang Mencampur...' : '🧪 Campur Warna!'}
+                      </button>
+                      <button 
+                        onClick={resetWarna}
+                        className="px-6 py-3 rounded-2xl font-black bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 transition-colors"
+                      >
+                        <RotateCcw className="w-4 h-4 inline-block mr-1" /> Set Semula
+                      </button>
+                    </div>
+
+                    {/* Result showing container with simulated mixing container */}
+                    {isMixing && (
+                      <div className="flex justify-center my-6">
+                        <div className="w-24 h-24 rounded-full border-4 border-dashed border-indigo-400 animate-spin flex items-center justify-center">
+                          <span className="text-3xl">🌀</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {mixedColor && !isMixing && (
+                      <div className="bg-white rounded-3xl p-6 border-2 border-indigo-100 shadow-md text-center max-w-sm mx-auto animate-bounceY">
+                        <span className="text-sm font-bold text-indigo-400 uppercase tracking-widest block mb-1">Hasil Campuran Berjaya!</span>
+                        <div className="flex justify-center my-4">
+                          <div className={`w-28 h-28 rounded-3xl ${mixedColor} shadow-inner flex items-center justify-center text-white border-4 border-white relative`}>
+                            <span className="text-4xl">✨</span>
+                          </div>
+                        </div>
+                        <h4 className="text-2xl font-black text-slate-800">{mixedColorName}</h4>
+                        <p className="text-xs text-slate-500 mt-2 font-semibold">Tahun 1 belajar membina warna baharu dari 3 warna asas!</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* -------------------------- */}
+                {/* TOY BOX 6: RUANG ACTIVITY */}
+                {/* -------------------------- */}
+                {selectedUnsur === 'ruang' && (
+                  <div className="border-4 border-dashed border-violet-200 rounded-2xl p-4 bg-violet-50/20">
+                    <h3 className="text-xl font-black text-violet-600 mb-2 flex items-center gap-1.5">
+                      🎮 Aktiviti: Jarak & Saiz Rama-rama
+                    </h3>
+                    <p className="text-sm text-slate-600 mb-4">
+                      Gerakkan slider di bawah untuk melihat bagaimana kedudukan/jarak mengubah saiz rupa rama-rama (Dekat = Besar, Jauh = Kecil).
+                    </p>
+
+                    <div className="relative h-64 bg-sky-100 rounded-2xl border-4 border-white shadow overflow-hidden flex flex-col justify-between p-4">
+                      {/* Sky background decorations */}
+                      <div className="absolute top-4 left-6 text-4xl opacity-30 select-none">☁️</div>
+                      <div className="absolute top-10 right-12 text-5xl opacity-30 select-none">☁️</div>
+                      
+                      {/* Sun representing the background */}
+                      <div className="absolute top-2 right-2 text-5xl">☀️</div>
+
+                      {/* Hills layout to show space depth */}
+                      <div className="absolute bottom-0 w-full h-24 bg-emerald-500 rounded-t-full opacity-60"></div>
+                      <div className="absolute bottom-0 w-full h-16 bg-emerald-600 rounded-t-full"></div>
+
+                      {/* Foreground flower */}
+                      <div className="absolute bottom-2 left-10 text-6xl select-none z-10">🌻</div>
+
+                      {/* Interactive Butterfly with calculated size and perspective scale */}
+                      <div 
+                        className="absolute transition-all duration-300 flex flex-col items-center justify-center"
+                        style={{
+                          left: `${ruangScale}%`,
+                          bottom: `${10 + (100 - ruangScale) * 1.2}px`,
+                          transform: `translate(-50%, 0) scale(${ruangScale / 45})`,
+                          zIndex: Math.round(ruangScale)
+                        }}
+                      >
+                        <span className="text-6xl animate-pulse">🦋</span>
+                        <span className="bg-slate-900/85 text-white text-xxs font-bold px-2 py-0.5 rounded-full mt-1">
+                          {ruangScale > 75 ? 'Dekat (Besar)' : ruangScale < 40 ? 'Jauh (Kecil)' : 'Sederhana'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Slider Control */}
+                    <div className="mt-6 max-w-md mx-auto">
+                      <label className="block text-center font-bold text-slate-700 text-sm mb-2">
+                        Heret untuk terbang jauh atau dekat:
+                      </label>
+                      <div className="flex items-center gap-4">
+                        <span className="text-xs font-black text-slate-500">JAUH (Kecil)</span>
+                        <input 
+                          type="range" 
+                          min="20" 
+                          max="100" 
+                          value={ruangScale}
+                          onChange={(e) => setRuangScale(Number(e.target.value))}
+                          className="w-full h-3 bg-violet-200 rounded-lg appearance-none cursor-pointer accent-violet-600"
+                        />
+                        <span className="text-xs font-black text-slate-500">DEKAT (Besar)</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ===================================== */}
+        {/* --- SCREEN 3: KUIZ (GAMIFICATION) --- */}
+        {/* ===================================== */}
+        {activeTab === 'quiz' && (
+          <div className="animate-fadeIn max-w-xl mx-auto w-full">
+            {!isNameSubmitted ? (
+              // Name collection screen for custom Certificate
+              <div className="bg-white rounded-3xl p-6 border-4 border-emerald-300 text-center shadow-lg">
+                <span className="text-5xl">🎨</span>
+                <h2 className="text-3xl font-black text-slate-800 mt-2 mb-1">Siap untuk Cabaran?</h2>
+                <p className="text-sm font-semibold text-emerald-600 mb-6">Kembara Uji Minda Seniman Cilik</p>
+                
+                <div className="mb-6 max-w-sm mx-auto text-left">
+                  <label className="block text-sm font-bold text-slate-600 mb-2">Sila Masukkan Nama Anda:</label>
+                  <input 
+                    type="text" 
+                    value={playerName}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    placeholder="Contoh: Adam, Sarah, Lily..."
+                    className="w-full p-4 border-3 border-emerald-200 rounded-2xl font-bold text-lg text-slate-800 outline-none focus:border-emerald-500 shadow-inner"
+                  />
+                </div>
+
+                <button
+                  onClick={() => {
+                    sounds.playClick();
+                    if (playerName.trim() === '') {
+                      setPlayerName('Seniman Muda');
+                    }
+                    setIsNameSubmitted(true);
+                  }}
+                  className="bg-emerald-500 hover:bg-emerald-600 text-white font-black text-lg px-8 py-3.5 rounded-2xl shadow-md transform active:scale-95 transition-all inline-flex items-center gap-2"
+                >
+                  Mula Cabaran Kuiz <ChevronRight className="w-5 h-5" />
+                </button>
+              </div>
+            ) : !quizFinished ? (
+              // Active Quiz Screen
+              <div className="bg-white rounded-3xl p-6 border-4 border-emerald-200 shadow-md">
+                {/* Quiz header with progress */}
+                <div className="flex justify-between items-center mb-6">
+                  <span className="text-xs font-black text-slate-400 uppercase tracking-widest">
+                    Soalan {currentQuestion + 1} daripada {questions.length}
+                  </span>
+                  <div className="flex gap-1">
+                    {questions.map((_, idx) => (
+                      <div 
+                        key={idx}
+                        className={`w-3 h-3 rounded-full ${idx <= currentQuestion ? 'bg-emerald-500' : 'bg-slate-200'}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Progress bar */}
+                <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mb-6">
+                  <div 
+                    className="bg-emerald-500 h-full transition-all duration-300"
+                    style={{ width: `${((currentQuestion + 1) / questions.length) * 100}%` }}
+                  />
+                </div>
+
+                {/* Question bubble */}
+                <div className="bg-emerald-50 p-5 rounded-2xl border-2 border-emerald-100 mb-6 relative">
+                  <div className="absolute -top-3 left-6 bg-emerald-400 text-white font-extrabold text-xxs px-2.5 py-1 rounded-full uppercase">Soalan</div>
+                  <p className="text-lg md:text-xl font-black text-slate-800 leading-snug">
+                    {questions[currentQuestion].text}
+                  </p>
+                </div>
+
+                {/* Options list */}
+                <div className="flex flex-col gap-3">
+                  {questions[currentQuestion].options.map((option, idx) => {
+                    let btnStyle = 'border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:border-emerald-300';
+                    if (selectedAnswer !== null) {
+                      if (idx === questions[currentQuestion].correct) {
+                        btnStyle = 'border-green-500 bg-green-100 text-green-800 font-extrabold';
+                      } else if (idx === selectedAnswer) {
+                        btnStyle = 'border-red-500 bg-red-100 text-red-800 font-extrabold';
+                      } else {
+                        btnStyle = 'border-slate-100 bg-slate-50 text-slate-400 opacity-60';
+                      }
+                    }
+
+                    return (
+                      <button
+                        key={idx}
+                        onClick={() => handleAnswerSelect(idx)}
+                        disabled={selectedAnswer !== null}
+                        className={`w-full p-4 rounded-2xl border-2 text-left text-base font-bold transition-all transform active:scale-98 flex items-center justify-between ${btnStyle}`}
+                      >
+                        <span>{option}</span>
+                        {selectedAnswer !== null && idx === questions[currentQuestion].correct && (
+                          <CheckCircle className="w-6 h-6 text-green-600 flex-shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Hint/Explanation when answered */}
+                {selectedAnswer !== null && (
+                  <div className={`mt-6 p-4 rounded-xl border-l-4 leading-relaxed text-sm ${isAnswerCorrect ? 'bg-green-50 border-green-500 text-green-800' : 'bg-rose-50 border-rose-500 text-rose-800'}`}>
+                    <strong className="block mb-1">{isAnswerCorrect ? 'Syabas, Jawapan Betul!' : 'Tidak Mengapa, Cuba Belajar:'}</strong>
+                    {questions[currentQuestion].hint}
+                  </div>
+                )}
+
+                {/* Next button */}
+                {selectedAnswer !== null && (
+                  <button
+                    onClick={nextQuestion}
+                    className="mt-6 w-full bg-emerald-500 hover:bg-emerald-600 text-white font-black py-4 rounded-2xl shadow-md flex items-center justify-center gap-2 text-lg transform hover:-translate-y-0.5 transition-all"
+                  >
+                    {currentQuestion < questions.length - 1 ? 'Soalan Seterusnya' : 'Lihat Keputusan'} <ChevronRight className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              // Quiz Results & Awarding Digital Certificate
+              <div className="bg-white rounded-3xl p-6 border-4 border-yellow-300 text-center shadow-lg animate-fadeIn">
+                <div className="inline-block relative mb-4">
+                  <span className="text-7xl">🏆</span>
+                  <span className="text-4xl absolute -top-2 -right-4 animate-bounce">✨</span>
+                </div>
+                
+                <h2 className="text-3xl font-black text-slate-800">Tahniah, {playerName}!</h2>
+                <p className="text-sm font-semibold text-amber-600 mb-6">Anda telah tamat Kembara Unsur Seni!</p>
+
+                {/* Score badge */}
+                <div className="bg-amber-50 rounded-2xl p-5 border-2 border-amber-200 inline-block mb-6 max-w-xs w-full">
+                  <p className="text-xs font-bold text-slate-500">MARKAH ANDA</p>
+                  <p className="text-5xl font-black text-amber-500 my-1">{quizScore} / {questions.length}</p>
+                  <p className="text-xs font-bold text-emerald-600 uppercase mt-1">
+                    {quizScore === questions.length ? 'Gred Cemerlang A++!' : quizScore >= 3 ? 'Amat Baik!' : 'Boleh Cuba Lagi!'}
+                  </p>
+                </div>
+
+                {/* Display Digital Certificate */}
+                <div className="border-8 border-double border-yellow-400 rounded-2xl p-6 bg-amber-50/30 text-center relative overflow-hidden shadow-inner mb-6 mx-auto">
+                  {/* Decorative ribbon */}
+                  <div className="absolute top-0 right-0 w-16 h-16 overflow-hidden">
+                    <div className="absolute top-4 right-[-16px] w-24 h-6 bg-yellow-400 text-amber-950 font-black text-xxs transform rotate-45 flex items-center justify-center shadow">
+                      LULUS
+                    </div>
+                  </div>
+
+                  <span className="text-3xl">🎨📜</span>
+                  <h3 className="text-xl font-black text-amber-950 tracking-widest mt-2">SIJIL PENGHARGAAN</h3>
+                  <p className="text-xxs uppercase tracking-wider text-slate-500">Diberikan Dengan Bangganya Kepada</p>
+                  
+                  <h4 className="text-2xl font-black text-pink-600 my-3 font-serif underline decoration-dashed decoration-pink-300">
+                    {playerName}
+                  </h4>
+
+                  <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
+                    Kerana berjaya menyempurnakan cabaran **Kembara Unsur Seni Tahun 1** dengan menguasai kefahaman Garisan, Rupa, Bentuk, Jalinan, Warna, dan Ruang.
+                  </p>
+
+                  <div className="flex justify-between items-end mt-6 pt-4 border-t border-amber-200 text-xxs text-slate-500">
+                    <div className="text-left">
+                      <p className="font-bold underline text-slate-700">CIKGU BERUS</p>
+                      <p>Mascot Kembara Seni</p>
+                    </div>
+                    <div className="text-amber-500 font-extrabold text-xs">
+                      ★★★★★
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                  <button 
+                    onClick={restartQuiz}
+                    className="flex-1 bg-amber-500 hover:bg-amber-600 text-white font-black py-3 rounded-xl shadow text-sm transition-transform active:scale-95"
+                  >
+                    Ulang Ujian Kuiz
+                  </button>
+                  <button 
+                    onClick={() => {
+                      sounds.playClick();
+                      setIsNameSubmitted(false);
+                      setQuizFinished(false);
+                      setQuizScore(0);
+                    }}
+                    className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-black py-3 rounded-xl text-sm transition-transform active:scale-95"
+                  >
+                    Ganti Nama Sijil
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================== */}
+        {/* --- SCREEN 4: DRAWING PAD / KANVAS SENI --- */}
+        {/* ============================================== */}
+        {activeTab === 'drawing' && (
+          <div className="bg-white rounded-3xl border-4 border-pink-200 shadow-md p-6 animate-fadeIn flex flex-col gap-6">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div>
+                <h2 className="text-2xl font-black text-slate-800 flex items-center gap-1.5">
+                  🎨 Bilik Melukis Bebas
+                </h2>
+                <p className="text-sm text-slate-500 font-medium">Aplikasi semua unsur seni (Garisan, Warna, Rupa) di kanvas interaktif anda!</p>
+              </div>
+
+              {/* Top Controls Action */}
+              <div className="flex gap-2">
+                <button 
+                  onClick={clearFreeCanvas}
+                  className="bg-red-500 hover:bg-red-600 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1 transition-transform active:scale-95"
+                >
+                  <Trash2 className="w-4 h-4" /> Bersihkan Kanvas
+                </button>
+                <button 
+                  onClick={downloadFreeCanvas}
+                  className="bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1 transition-transform active:scale-95"
+                >
+                  <Download className="w-4 h-4" /> Simpan Lukisan
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+              {/* Tool Options Side Panel */}
+              <div className="lg:col-span-1 bg-slate-50 p-4 rounded-2xl border-2 border-slate-200 flex flex-col gap-4">
+                {/* Palette selection */}
+                <div>
+                  <label className="block text-xs font-black text-slate-500 mb-2 uppercase tracking-wide">Pilih Warna Pen:</label>
+                  <div className="grid grid-cols-6 gap-2">
+                    {['#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#6366f1', '#a855f7', '#000000', '#64748b', '#ffffff'].map((color) => (
+                      <button
+                        key={color}
+                        onClick={() => {
+                          sounds.playClick();
+                          setBrushColor(color);
+                        }}
+                        className={`w-8 h-8 rounded-full border-2 transition-transform hover:scale-110 ${brushColor === color ? 'border-slate-800 scale-105 shadow-md' : 'border-slate-300'}`}
+                        style={{ backgroundColor: color }}
+                        title={color}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Brush size selection */}
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="text-xs font-black text-slate-500 uppercase tracking-wide">Saiz Berus:</label>
+                    <span className="text-xs font-bold text-slate-600">{brushSize}px</span>
+                  </div>
+                  <input 
+                    type="range"
+                    min="2"
+                    max="30"
+                    value={brushSize}
+                    onChange={(e) => setBrushSize(Number(e.target.value))}
+                    className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-pink-500"
+                  />
+                </div>
+
+                {/* Guided Prompts for Year 1 */}
+                <div className="bg-pink-50/80 border border-pink-100 rounded-xl p-3 text-xs text-pink-800 leading-relaxed">
+                  <span className="font-extrabold block mb-1">💡 Idea Lukisan Hari Ini:</span>
+                  1. Lukis sebuah pokok dengan batang bergarisan tebal.<br/>
+                  2. Lukis daun menggunakan Rupa Organik hijau.<br/>
+                  3. Campurkan warna kuning & biru pada bunga anda!
+                </div>
+              </div>
+
+              {/* Large Drawing Canvas Area */}
+              <div className="lg:col-span-3 border-4 border-dashed border-slate-200 rounded-2xl bg-white overflow-hidden shadow-inner p-1">
+                <canvas 
+                  ref={freeCanvasRef}
+                  width={800}
+                  height={450}
+                  onMouseDown={startDrawingFree}
+                  onMouseMove={drawFree}
+                  onMouseUp={stopDrawingFree}
+                  onMouseLeave={stopDrawingFree}
+                  onTouchStart={startDrawingFree}
+                  onTouchMove={drawFree}
+                  onTouchEnd={stopDrawingFree}
+                  className="w-full bg-white rounded-xl cursor-crosshair h-96 lg:h-120 touch-none"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* --- FOOTER CREDIT --- */}
+      <footer className="mt-auto py-6 border-t-4 border-slate-100 bg-white text-center text-slate-400 text-xs font-bold">
+        <p>© {new Date().getFullYear()} Aplikasi Kembara Unsur Seni. Sesuai untuk PC, Tablet & Telefon Pintar.</p>
+        <p className="text-pink-400 mt-1">Dihasilkan dengan Kasih Sayang untuk Pendidikan Seni Visual Sekolah Rendah Malaysia ❤️</p>
+      </footer>
+    </div>
+  );
+}
